@@ -227,8 +227,8 @@ daendels-db/
 
 ### Version 0.9
 
-- ⏳ Transactions
-- ⏳ Rollback
+- ✅ Transactions
+- ✅ Rollback
 
 ### Version 1.0
 
@@ -270,4 +270,4 @@ No third-party dependencies are used.
 
 ## License
 
-MIT
+This a project study
