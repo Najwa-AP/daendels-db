@@ -23,6 +23,10 @@ const ERROR = {
         "A transaction is already active.",
     NO_TRANSACTION:
         "No active transaction.",
+    INDEX_NOT_FOUND: (field) =>
+        `Index for field '${field}' not found.`,
+    INDEX_EXISTS: (field) => 
+        `Index for fielsd '${field} already exists.`,
 };
 
 module.exports = ERROR

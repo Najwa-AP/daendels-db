@@ -23,6 +23,7 @@ class DaendelsDB {
         snapshotFilePath = "snapshot.json"
     ) {
         this.storage = new Map();
+        this.indexes = new Map();
 
         this.currentNamespace = "default";
         this.currentCollection = "default";
@@ -285,6 +286,149 @@ class DaendelsDB {
         );
     }
 
+    // make index from available data
+    _createIndexStorage(namespace, collection, field) {
+        if (!this.indexes.has(namespace)) {
+            this.indexes.set(namespace, new Map());
+        }
+
+        const namespaceIndexes = this.indexes.get(namespace);
+
+        if (!namespaceIndexes.has(collection)) {
+            namespaceIndexes.set(collection, new Map());
+        }
+
+        const collectionIndexes = namespaceIndexes.get(collection);
+
+        if (!collectionIndexes.has(field)) {
+            collectionIndexes.set(field, new Map());
+        }
+
+        return collectionIndexes.get(field);
+    }
+
+    // for adding record to index
+    _addToIndex(namespace, collection, field, key, value) {
+        const index = this._createIndexStorage(
+            namespace,
+            collection,
+            field
+        );
+
+        if (!index.has(value)) {
+            index.set(value, new Map());
+        }
+        index.get(value).add(key);
+    }
+
+    //making sure the record can be indexed
+    _isIndexableValue(value) {
+        return (
+            value !== null &&
+            typeof value === "object" &&
+            !Array.isArray(value)
+        );
+    }
+
+    //return value type that is valid beside object
+    _isValidIndexValue(value) {
+        return (
+            value === null ||
+            ["string", "number", "boolean"].includes(typeof value)
+        );
+    }
+
+    //get the data type that fit for index or not
+    _getIndexedValue(value, field) {
+        if (!this._isIndexableValue(value)) {
+            return undefined;
+        }
+
+        if (!(field in value)) {
+            return undefined;
+        }
+        return value[field];
+    }
+
+    // remove record from index
+    _removeFromIndex(namespace, collection, field, key, value) {
+        const namespaceIndexes = this.indexes.get(namespace);
+
+        if (!namespaceIndexes) {
+            return;
+        }
+
+        const collectionIndexes = namespaceIndexes.get(collection);
+
+        if (!collectionIndexes) {
+            return;
+        }
+
+        const index = collectionIndexes.get(field);
+
+        if (!index) {
+            return;
+        }
+
+        const keys = index.get(value);
+
+        if (!keys) {
+            return;
+        }
+
+        keys.delete(key);
+
+        if (keys.size === 0) {
+            index.delete(value);
+        }
+    }
+
+    //for update the index
+    _updateIndexesForRecord(namespace, collection, key, oldValue, newValue) {
+        const namespaceIndexes = this.indexes.get(namespace);
+
+        if (!namespaceIndexes) {
+            return;
+        }
+
+        const collectionIndexes = namespaceIndexes.get(collection);
+
+        if (!collectionIndexes) {
+            return;
+        }
+
+        for (const field of collectionIndexes.keys()) {
+            const oldFieldValue = this._getIndexedValue(oldValue, field);
+
+            if (
+                oldFieldValue !== undefined &&
+                this._isValidIndexValue(oldFieldValue)
+            ) {
+                this._removeFromIndex(
+                    namespace,
+                    collection,
+                    field,
+                    key,
+                    oldFieldValue
+                );
+            }
+            const newFieldValue = this._getIndexedValue(newValue, field);
+
+            if (
+                newFieldValue !== undefined &&
+                this._isValidIndexValue(newFieldValue)
+            ) {
+                this._addToIndex(
+                    namespace,
+                    collection,
+                    field,
+                    key,
+                    newFieldValue
+                );
+            }
+        }
+    }
+
     // for comparing input with data fol filtering
     _reconCompare(actual, operator, expected) {
         switch (operator) {
@@ -334,12 +478,21 @@ class DaendelsDB {
 
     // BUILD command (SET)
     build(key, value) {
-        // validate input
         this._validateBuild(key, value);
 
-        // save to RAM
         const collection = this._getCurrentCollection();
+
+        const oldValue = collection.get(key);
+
         collection.set(key, value);
+
+        this._updateIndexesForRecord(
+            this.currentNamespace,
+            this.currentCollection,
+            key,
+            oldValue, 
+            value
+        );
         
         this._appendOperation(
             ACTIONS.BUILD,
@@ -361,8 +514,18 @@ class DaendelsDB {
 
     // DEMOLISH command (DELETE)
     demolish(key) {
-        // validate input
         this._validateDemolish(key);
+
+        const collection = this._getCurrentCollection();
+        const oldValue = collection.get(key);
+
+        this._updateIndexesForRecord(
+            this.currentNamespace,
+            this.currentCollection,
+            key,
+            oldValue,
+            undefined
+        );
 
         this._appendOperation(
             ACTIONS.DEMOLISH,
@@ -370,7 +533,7 @@ class DaendelsDB {
             this.currentCollection,
             key
         );
-        const collection = this._getCurrentCollection();
+
         collection.delete(key);
             
         return true;
@@ -625,6 +788,128 @@ class DaendelsDB {
         this.transactionSnapshot = null;
         this.transactionLog = [];
         
+        return true;
+    }
+
+    // CREATE INDEX
+    createIndex(field) {
+        this._validateKey(field);
+
+        const collection = this._getCurrentCollection();
+
+        const namespaceIndexes = this.indexes.get(this.currentNamespace);
+
+        if (namespaceIndexes) {
+            const collectionIndexes = namespaceIndexes.get(this.currentCollection);
+            
+            if (collectionIndexes && collectionIndexes.has(field)) {
+                throw this._createError(
+                    ERROR.INDEX_EXISTS(field)
+                );
+            }
+        }
+
+        this._createIndexStorage(
+            this.currentNamespace,
+            this.currentCollection,
+            field
+        );
+
+        for (const [key, value] of collection.entries()) {
+            const fieldValue = this._getIndexedValue(value, field);
+
+            if (fieldValue === undefined) {
+                continue;
+            }
+
+            if (!this._isValidIndexValue(fieldValue)) {
+                continue;
+            }
+
+            this._addToIndex(
+                this.currentNamespace,
+                this.currentCollection,
+                field,
+                key,
+                fieldValue
+            );
+        }
+        return true;
+    }
+
+    // FIND record by index
+    findByIndex(field, value) {
+        this._validateKey(field);
+
+        const namespaceIndexes = this.indexes.get(this.currentNamespace);
+
+        if (!namespaceIndexes) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+
+        const collectionIndexes = namespaceIndexes.get(this.currentCollection);
+
+        if (!collectionIndexes) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+
+        const index = collectionIndexes.get(field);
+
+        if (!index) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+
+        const keys = index.get(value);
+
+        if (!keys) {
+            return [];
+        }
+
+        const collection = this._getCurrentCollection();
+        const results = [];
+
+        for (const key of keys) {
+            results.push([
+                key,
+                collection.get(key)
+            ]);
+        }
+        return results;
+    }
+
+    // DROP INDEX
+    dropIndex(field) {
+        this._validateKey(field);
+
+        const namespaceIndexes = this.indexes.get(this.currentNamespace);
+
+        if (!namespaceIndexes) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+
+        const collectionIndexes = namespaceIndexes.get(this.currentCollection);
+
+        if (!collectionIndexes) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+
+        if (!collectionIndexes.has(field)) {
+            throw this._createError(
+                ERROR.INDEX_NOT_FOUND(field)
+            );
+        }
+        collectionIndexes.delete(field);
+
         return true;
     }
 }

@@ -12,7 +12,7 @@ const SUCCESS = {
     RECON:
         "Reconnaissance completed.",
     FIND:
-        "The data has been find.",
+        "The data has been found.",
     REPORT:
         "Logistics report generated.",
     SNAPSHOT:

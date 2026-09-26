@@ -33,6 +33,9 @@ The project emphasizes clean architecture, modular design, and database internal
 - Input validation layer
 - Query filtering
 - Modular message system
+- In-memory transaction support
+- Transaction log buffering
+- Commit and rollback
 
 ### Persistence
 
@@ -41,13 +44,17 @@ DaendelsDB uses a hybrid persistence strategy:
 ```
 In-Memory Map
      │
-     ├── Snapshot
-     │      ↓
-     │  snapshot.json
+     ├── Normal Operation
+     │       ↓
+     │   daendels.log
      │
-     └── Append-Only Log
-            ↓
-        daendels.log
+     └── Transaction
+             ↓
+       Transaction Log Buffer
+             │
+          COMMIT
+             ↓
+       daendels.log
 ```
 
 Snapshots provide a serialized representation of the current database state, while the append-only log records subsequent database operations.
@@ -76,24 +83,28 @@ Validation Layer
  │
  ▼
 DaendelsDB Engine
- │
- ├── Namespace Manager 
- │    │
- │    └── Collection Manager
- │         │
- │         └── In-Memory Map
- |
- ├── Query Engine
- │
- ├── Snapshot Manager
- │      │
- │      ▼
- │  snapshot.json
- │
- └── Append Log Manager
-        │
-        ▼
-    daendels.log
+│
+├── Namespace Manager
+│    │
+│    └── Collection Manager
+│         │
+│         └── In-Memory Map
+│
+├── Query Engine
+│
+├── Transaction Manager
+│    │
+│    └── Transaction Log Buffer
+│
+├── Snapshot Manager
+│      │
+│      ▼
+│  snapshot.json
+│
+└── Append Log Manager
+       │
+       ▼
+   daendels.log
 ```
 ---
 
@@ -163,12 +174,19 @@ daendels-db/
 | SURVEY | Display all stored records |
 | RECON `<key>` `<operator>` `<value>` | Filter records using a comparison |
 | REPORT | Show database statistics |
-| USE <collection> | Switch active collection |
+| USE_COLLECTION <collection> | Switch active collection |
 | COLLECTIONS | List all collections |
 | SNAPSHOT | Save current database state |
 | COMPACT | Save snapshot and clear append log |
 | HELP | Show available commands |
 | EXIT | Close DaendelsDB |
+| USE_NAMESPACE <name> | Switch active namespace |
+| NAMESPACES | List all namespaces |
+| USE_COLLECTION <name> | Switch active collection |
+| COLLECTIONS | List all collections |
+| BEGIN | Start a transaction |
+| COMMIT | Commit the active transaction |
+| ROLLBACK | Roll back the active transaction |
 
 ---
 
@@ -236,7 +254,6 @@ daendels-db/
 - ⏳ Configuration file
 - ⏳ Unit tests
 - ⏳ Benchmark
-- ⏳ Documentation
 
 ---
 
