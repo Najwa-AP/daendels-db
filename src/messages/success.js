@@ -31,6 +31,12 @@ const SUCCESS = {
         `Collection '${name}' has been established.`,
     DROP_COLLECTION: (name) =>
         `Collection '${name}' has been demolished.`,
+    CREATE_INDEX: (field) =>
+        `Index for field '${field}' created successfully.`,
+    DROP_INDEX: (field) =>
+        `Index for field '${field}' dropped successfully.`,
+    FIND_INDEX: 
+        `Indexed search completed.`
 };
 
 module.exports = SUCCESS
