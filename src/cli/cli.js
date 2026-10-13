@@ -287,6 +287,61 @@ function executeCommand(command, args, rl) {
 
                 return true;
             }
+            case "CREATE_INDEX": {
+                if (args.length !== 2) {
+                    console.log(
+                        `[Daendels] ${ERROR.INVALID_ARGUMENT}`
+                    );
+                    return true;
+                }
+                const field = args[1];
+
+                db.createIndex(field);
+
+                console.log(
+                    `[Daendels] ${SUCCESS.CREATE_INDEX(field)}`
+                );
+            }
+            case "FIND_INDEX": {
+                if (args.length !== 3) {
+                    console.log(
+                        `[Daendels] ${ERROR.INVALID_ARGUMENT}`
+                    );
+                    return true;
+                }
+                const field = args[1];
+                const value = parseValue(args[2])
+
+                const results = db.findByIndex(field, value);
+
+                if (results.length > 0) {
+                    console.table(results);
+
+                    console.log(
+                        `[Daendels] ${SUCCESS.FIND_INDEX}`
+                    );
+                } else {
+                    console.log(
+                        WARNING.INDEX_NO_MATCHING_RECORDS(field, value)
+                    );
+                }
+                return true;
+            }
+            case "DROP_INDEX": {
+                if (args.length !== 2) {
+                    console.log(
+                        `[Daendels] ${ERROR.INVALID_ARGUMENT}`
+                    );
+                    return true;
+                }
+                const field = args[1];
+
+                console.log(
+                    `[Daendels] ${SUCCESS.DROP_INDEX(field)}`
+                );
+
+                db.dropIndex(field);
+            }
             case "HELP": {
                 console.log(`
                     Available Commands
@@ -314,6 +369,10 @@ function executeCommand(command, args, rl) {
                     BEGIN
                     COMMIT
                     ROLLBACK
+
+                    CREATE_INDEX <field>
+                    FIND_INDEX <field> <value>
+                    DROP_INDEX <field>
 
                     HELP
                     EXIT
