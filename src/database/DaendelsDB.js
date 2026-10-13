@@ -8,6 +8,8 @@ const ACTIONS = {
     DEMOLISH: "DEMOLISH",
     CREATE_COLLECTION: "CREATE_COLLECTION",
     DROP_COLLECTION: "DROP_COLLECTION",
+    CREATE_INDEX: "CREATE_INDEX",
+    DROP_INDEX: "DROP_INDEX",
 };
 
 const ALLOWED_VALUE_TYPES = [
@@ -61,7 +63,7 @@ class DaendelsDB {
         // turn Object into Map
         this.storage = new Map();
 
-        for (const [namespaceName, namespace] of Object.entries(snapshot)) {
+        for (const [namespaceName, namespace] of Object.entries(snapshot.data)) {
             const namespaceMap = new Map();
 
             for (const [collectionName, collection] of Object.entries(namespace)) {
@@ -72,18 +74,43 @@ class DaendelsDB {
             }
             this.storage.set(namespaceName, namespaceMap);
         }
+
+        this.indexes = new Map();
+
+        for (const index of snapshot.indexes) {
+            this._createIndexStorage(
+                index.namespace,
+                index.collection,
+                index.field
+            );
+        }
     }
 
     // private method for saving data into snapshot
     _saveSnapshot() {
-        const snapshot = {};
+        const snapshot = {
+            data: {},
+            indexes: [],
+        };
 
         for (const [namespaceName, namespace] of this.storage.entries()) {
-            snapshot[namespaceName] = {};
+            snapshot.data[namespaceName] = {};
 
             for (const [collectionName, collection] of namespace.entries()) {
-                snapshot[namespaceName][collectionName] = 
+                snapshot.data[namespaceName][collectionName] = 
                     Object.fromEntries(collection);
+            }
+        }
+
+        for (const [namespaceName, namespaceIndexes] of this.indexes) {
+            for (const [collectionName, collectionIndexes] of namespaceIndexes) {
+                for (const field of collectionIndexes.keys()) {
+                    snapshot.indexes.push({
+                        namespace: namespaceName,
+                        collection: collectionName,
+                        field
+                    });
+                }
             }
         }
 
@@ -126,10 +153,88 @@ class DaendelsDB {
                     const namespace = this._getNamespace(entry.namespace);
 
                     namespace.delete(entry.collection);
+                } else if (entry.action === ACTIONS.CREATE_INDEX) {
+                    this._createIndexStorage(
+                        entry.namespace,
+                        entry.collection,
+                        entry.key
+                    );
+                } else if (entry.action == ACTIONS.DROP_INDEX) {
+                    const namespaceIndexes = this.indexes.get(
+                        entry.namespace
+                    );
+
+                    const collectionIndexes = namespaceIndexes?.get(
+                        entry.collection
+                    );
+
+                    collectionIndexes?.delete(entry.key);
                 }
             } catch (err) {
                 console.warn(
                     `${WARNING.CORRUPTED_LOG(line)}`
+                );
+            }
+        }
+    }
+
+    // rebuild index after restart
+    _rebuildIndexes() {
+        const indexDefinitions = [];
+
+        for (const [namespaceName, namespaceIndexes] of this.indexes) {
+            for (const [collectionName, collectionIndexes] of namespaceIndexes) {
+                for (const field of collectionIndexes.keys()) {
+                    indexDefinitions.push({
+                        namespace: namespaceName,
+                        collection: collectionName,
+                        field,
+                    });
+                }
+            }
+        }
+
+        this.indexes = new Map();
+
+        for (const index of indexDefinitions) {
+            const namespace = this.storage.get(index.namespace);
+
+            if (!namespace) {
+                continue;
+            }
+
+            const collection = namespace.get(index.collection);
+
+            if (!collection) {
+                continue;
+            }
+
+            this._createIndexStorage(
+                index.namespace,
+                index.collection,
+                index.field
+            );
+
+            for (const [key, value] of collection.entries()) {
+                const fieldValue = this._getIndexedValue(
+                    value,
+                    index.field
+                );
+
+                if (fieldValue === undefined) {
+                    continue;
+                }
+
+                if (!this._isValidIndexValue(fieldValue)) {
+                    continue;
+                }
+
+                this._addToIndex(
+                    index.namespace,
+                    index.collection,
+                    index.field,
+                    key,
+                    fieldValue
                 );
             }
         }
@@ -286,7 +391,7 @@ class DaendelsDB {
         );
     }
 
-    // make index from available data
+    // make index 
     _createIndexStorage(namespace, collection, field) {
         if (!this.indexes.has(namespace)) {
             this.indexes.set(namespace, new Map());
@@ -427,6 +532,40 @@ class DaendelsDB {
                 );
             }
         }
+    }
+
+    // cloning the available indexes
+    _cloneIndexes() {
+        const clone = new Map();
+
+        for (const [namespaceName, namespaceIndexes] of this.indexes) {
+            const namespaceClone = new Map();
+
+            for (const [collectionName, collectionIndexes] of namespaceIndexes) {
+                const collectionClone = new Map();
+
+                for (const [field, index] of collectionIndexes) {
+                    const indexClone = new Map();
+
+                    for (const [value, keys] of index) {
+                        indexClone.set(
+                            value,
+                            new Set(keys)
+                        );
+                    }
+                    collectionClone.set(field, indexClone);
+                }
+                namespaceClone.set(
+                    collectionName,
+                    collectionClone
+                );
+            }
+            clone.set(
+                namespaceName,
+                namespaceClone
+            );
+        }
+        return clone;
     }
 
     // for comparing input with data fol filtering
@@ -753,6 +892,7 @@ class DaendelsDB {
 
         this.transactionSnapshot = {
             snapshot: this._cloneStorage(),
+            indexes: this._cloneIndexes(),
             currentNamespace: this.currentNamespace,
             currentCollection: this.currentCollection,
         };
@@ -778,6 +918,8 @@ class DaendelsDB {
             throw this._createError(ERROR.NO_TRANSACTION);
         }
         this.storage = this.transactionSnapshot.snapshot;
+
+        this.indexes = this.transactionSnapshot.indexes;
 
         this.currentNamespace = 
             this.transactionSnapshot.currentNamespace;
@@ -834,6 +976,14 @@ class DaendelsDB {
                 fieldValue
             );
         }
+
+        this._appendOperation(
+            ACTIONS.CREATE_INDEX,
+            this.currentNamespace,
+            this.currentCollection,
+            field
+        );
+
         return true;
     }
 
@@ -908,6 +1058,14 @@ class DaendelsDB {
                 ERROR.INDEX_NOT_FOUND(field)
             );
         }
+
+        this._appendOperation(
+            ACTIONS.DROP_INDEX,
+            this.currentNamespace,
+            this.currentCollection,
+            field
+        );
+
         collectionIndexes.delete(field);
 
         return true;
