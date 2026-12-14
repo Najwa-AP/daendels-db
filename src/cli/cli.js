@@ -13,7 +13,13 @@ function startCLI() {
     });
 
     rl.on("line", (input) => {
-        const args = input.trim().split(" ");
+        const args = tokenize(input);
+
+        if (args.length === 0) {
+            rl.prompt();
+            return;
+        }
+
         const command = args[0].toUpperCase();
 
         const keepRunning = executeCommand(command, args, rl);
@@ -44,25 +50,87 @@ function startCLI() {
 }
 
 function parseValue(value) {
-    const input = Number(value);
+    const input = value.trim();
 
-    if (!Number.isNaN(input)) {
-        return input;
-    } 
+    if (input === "true") return true;
+    if (input === "false") return false;
+    if (input === "null") return null;
 
-    if (value === "true") {
-        return true;
-    } 
-    
-    if (value === "false") {
-        return false;
-    } 
-    
-    if (value === "null") {
-        return null;
-    } 
+    if (
+        (input.startsWith('"') && input.endsWith('"')) ||
+        (input.startsWith("{") && input.endsWith("}")) ||
+        (input.startsWith("[") && input.endsWith("]"))
+    ) {
+        try {
+            return JSON.parse(input);
+        } catch {
+            return input;
+        }
+    }
 
-    return value;
+    if (input !== "" && !Number.isNaN(Number(input))) {
+        return Number(input);
+    }
+
+    return input;
+}
+
+function tokenize(input) {
+    const tokens = [];
+    let token = "";
+    let quote = null;
+    let escaped = false;
+    let depth = 0;
+
+    for (const char of input.trim()) {
+        if (quote) {
+            token += char;
+
+            if (escaped) {
+                escaped = false;
+            } else if (char === "\\") {
+                escaped = true;
+            } else if (char === quote) {
+                quote = null;
+            }
+
+            continue;
+        }
+
+        if (char === '"' || char === "'") {
+            quote = char;
+            token += char;
+            continue;
+        }
+
+        if (char === "{" || char === "[") {
+            depth++;
+            token += char;
+            continue;
+        }
+
+        if (char === "}" || char === "]") {
+            depth--;
+            token += char;
+            continue;
+        }
+
+        if (/\s/.test(char) && depth === 0) {
+            if (token !== "") {
+                tokens.push(token);
+                token = "";
+            }
+            continue;
+        }
+
+        token += char;
+    }
+
+    if (token !== "") {
+        tokens.push(token);
+    }
+
+    return tokens;
 }
 
 function executeCommand(command, args, rl) {
@@ -76,8 +144,8 @@ function executeCommand(command, args, rl) {
                     return true;
                 }
 
-                const key = args[1];
-                const value = parseValue(args[2]);
+                const key = parseValue(args[1]);
+                const value = parseValue(args.slice(2).join(" "));
 
                 db.build(key, value);
 
@@ -94,7 +162,7 @@ function executeCommand(command, args, rl) {
                     return true;
                 }
 
-                const key = args[1];
+                const key = parseValue(args[1]);
 
                 console.log(db.inspect(key));
 
@@ -111,7 +179,7 @@ function executeCommand(command, args, rl) {
                     return true;
                 }
 
-                const key = args[1];
+                const key = parseValue(args[1]);
 
                 db.demolish(key);
                 console.log(
@@ -134,9 +202,9 @@ function executeCommand(command, args, rl) {
                     return true;
                 }
 
-                const key = args[1];
+                const key = parseValue(args[1]);
                 const operator = args[2];
-                const value = parseValue(args[3]);
+                const value = parseValue(args.slice(3).join(" "));
 
                 console.table(db.recon(key, operator, value));
                 console.log(
@@ -301,6 +369,7 @@ function executeCommand(command, args, rl) {
                 console.log(
                     `[Daendels] ${SUCCESS.CREATE_INDEX(field)}`
                 );
+                return true;
             }
             case "FIND_INDEX": {
                 if (args.length !== 3) {
@@ -336,11 +405,12 @@ function executeCommand(command, args, rl) {
                 }
                 const field = args[1];
 
+                db.dropIndex(field);
+
                 console.log(
                     `[Daendels] ${SUCCESS.DROP_INDEX(field)}`
                 );
-
-                db.dropIndex(field);
+                return true;
             }
             case "HELP": {
                 console.log(`

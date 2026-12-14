@@ -26,7 +26,7 @@ const ERROR = {
     INDEX_NOT_FOUND: (field) =>
         `Index for field '${field}' not found.`,
     INDEX_EXISTS: (field) => 
-        `Index for fielsd '${field} already exists.`,
+        `Index for field '${field} already exists.`,
 };
 
 module.exports = ERROR

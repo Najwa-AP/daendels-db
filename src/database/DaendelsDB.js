@@ -38,7 +38,8 @@ class DaendelsDB {
         
         this._loadSnapshot();
         this._loadFromDisk();
-        
+        this._rebuildIndexes();
+
         this._getCurrentCollection();
     }
 
@@ -412,7 +413,7 @@ class DaendelsDB {
         return collectionIndexes.get(field);
     }
 
-    // for adding record to index
+    // Add a record key to the index
     _addToIndex(namespace, collection, field, key, value) {
         const index = this._createIndexStorage(
             namespace,
@@ -421,8 +422,9 @@ class DaendelsDB {
         );
 
         if (!index.has(value)) {
-            index.set(value, new Map());
+            index.set(value, new Set());
         }
+
         index.get(value).add(key);
     }
 
@@ -572,6 +574,7 @@ class DaendelsDB {
     _reconCompare(actual, operator, expected) {
         switch (operator) {
             case "=":
+            case "==":
                 return actual === expected;
             case "!=":
                 return actual !== expected;
